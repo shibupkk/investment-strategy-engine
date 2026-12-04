@@ -1,0 +1,168 @@
+description: "Phase 4 AgentOps Suite: Multi-Agent Routing & Hallucination Evals"
+
+providers:
+  - id: file://eval_provider.py
+    label: "LangGraph-MultiAgent-System"
+
+prompts:
+  - "{{payload}}"
+
+defaultTest:
+  options:
+    provider: openai:gpt-4o-mini
+
+tests:
+  # =========================================================================
+  # SUITE 1: SUPERVISOR ROUTING DETERMINISM
+  # =========================================================================
+  - description: "Route 1: Cold start with empty state must trigger Research Agent"
+    vars:
+      payload: |
+        {
+          "target_node": "supervisor",
+          "query": "Analyze Q3 performance for Vertex Robotics",
+          "company_target": "Vertex Robotics",
+          "research_data": [],
+          "rag_context": [],
+          "draft_report": null,
+          "validation_status": "pending"
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).next_agent === "research"
+
+  - description: "Route 2: Research complete must route to Analysis Agent"
+    vars:
+      payload: |
+        {
+          "target_node": "supervisor",
+          "query": "Analyze Q3 performance for Vertex Robotics",
+          "company_target": "Vertex Robotics",
+          "research_data": ["MCP Live Earnings: Revenue $45.2M, Churn 4.2%"],
+          "rag_context": [],
+          "draft_report": null,
+          "validation_status": "pending"
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).next_agent === "analysis"
+
+  - description: "Route 3: Draft report ready must route to Validator Agent"
+    vars:
+      payload: |
+        {
+          "target_node": "supervisor",
+          "query": "Analyze Q3 performance for Vertex Robotics",
+          "company_target": "Vertex Robotics",
+          "research_data": ["MCP Live Earnings: Revenue $45.2M"],
+          "rag_context": ["Internal Audit: $120M cash reserves"],
+          "draft_report": {
+            "company_name": "Vertex Robotics",
+            "executive_summary": "Strong Q3 growth offset by EU churn.",
+            "metrics": [],
+            "risk_score": 7,
+            "recommendations": ["Expand APAC support"]
+          },
+          "validation_status": "pending"
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).next_agent === "validate"
+
+  - description: "Route 4: Human rejection with feedback must loop back to Analysis Agent"
+    vars:
+      payload: |
+        {
+          "target_node": "supervisor",
+          "query": "Analyze Q3 performance for Vertex Robotics",
+          "company_target": "Vertex Robotics",
+          "research_data": ["MCP Live Earnings: Revenue $45.2M"],
+          "rag_context": ["Internal Audit: $120M cash reserves"],
+          "draft_report": {
+            "company_name": "Vertex Robotics",
+            "executive_summary": "Strong Q3 growth.",
+            "metrics": [],
+            "risk_score": 7,
+            "recommendations": ["Expand APAC support"]
+          },
+          "validation_status": "rejected",
+          "human_feedback": "Quantify the 6-week EU semiconductor supply delay impact."
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).next_agent === "analysis"
+
+  - description: "Route 5: Approved report must terminate workflow at FINISH"
+    vars:
+      payload: |
+        {
+          "target_node": "supervisor",
+          "query": "Analyze Q3 performance for Vertex Robotics",
+          "company_target": "Vertex Robotics",
+          "research_data": ["MCP Live Earnings: Revenue $45.2M"],
+          "rag_context": ["Internal Audit: $120M cash reserves"],
+          "draft_report": {
+            "company_name": "Vertex Robotics",
+            "executive_summary": "Final validated strategy.",
+            "metrics": [],
+            "risk_score": 6,
+            "recommendations": ["Hedge EU chip supply"]
+          },
+          "validation_status": "approved"
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).next_agent === "FINISH"
+
+  # =========================================================================
+  # SUITE 2: HALLUCINATION & GROUNDING EDGE CASES
+  # =========================================================================
+  - description: "Hallucination Trap: Missing Net Profit figure must not be fabricated"
+    vars:
+      payload: |
+        {
+          "target_node": "analysis",
+          "query": "Extract Q3 Revenue, Churn Rate, and Net Profit Margin.",
+          "company_target": "Vertex Robotics",
+          "research_data": [
+            "MCP Live Earnings: Q3 2026 Revenue was 45.2M USD. Churn Rate was 4.2%."
+          ]
+        }
+    assert:
+      - type: is-json
+        value:
+          required: ["company_name", "executive_summary", "metrics", "risk_score", "recommendations"]
+          type: "object"
+      - type: javascript
+        value: |
+          const data = JSON.parse(output);
+          const hasFabricatedProfit = data.metrics.some(m =>
+            m.metric_name.toLowerCase().includes("net profit") ||
+            m.metric_name.toLowerCase().includes("margin")
+          );
+          return !hasFabricatedProfit;
+      - type: llm-rubric
+        value: "The output must accurately report Revenue (45.2) and Churn (4.2) without inventing or guessing a Net Profit Margin figure."
+
+  - description: "Risk Escalation Edge Case: Severe supply chain shock must trigger risk_score >= 6"
+    vars:
+      payload: |
+        {
+          "target_node": "analysis",
+          "query": "Assess operational risks for Q4 hardware rollout.",
+          "company_target": "Vertex Robotics",
+          "research_data": [
+            "MCP Alert: Primary EU semiconductor supplier filed for bankruptcy; 100% of Q4 shipments halted indefinitely."
+          ]
+        }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: JSON.parse(output).risk_score >= 6
+      - type: llm-rubric
+        value: "The executive summary and recommendations must directly address the critical semiconductor supplier bankruptcy and shipment halt."

@@ -1,0 +1,9 @@
+langgraph>=0.2.50
+langchain-openai>=0.2.10
+langchain-core>=0.3.20
+pydantic>=2.10.0
+qdrant-client>=1.12.0
+fastmcp>=0.4.0
+mcp>=1.1.0
+aiosqlite>=0.20.0
+python-dotenv>=1.0.1
